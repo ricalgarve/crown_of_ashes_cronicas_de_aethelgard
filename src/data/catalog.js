@@ -117,7 +117,7 @@ export const BUILDINGS = {
   },
   gate: {
     id: 'gate', name: 'Portão Fortificado', short: 'Portão', icon: '🚪',
-    age: 1, category: 'def', size: 1, radius: 1.15, isGate: true,
+    age: 0, category: 'def', size: 1, radius: 1.15, isGate: true,
     cost: { stone: 38, wood: 25 }, time: 9, hp: 1250, armor: 8, vision: 12,
     desc: 'Abre automaticamente para tropas aliadas e bloqueia inimigos.'
   },

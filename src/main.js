@@ -109,12 +109,66 @@ function buildShowcaseScene() {
   world.issueMoveGroup(aSquad, -6, 6, true, false);
 }
 
+let wallStart = null;
+let wallLineGhosts = [];
+
+function clearWallLineGhosts() {
+  for (const g of wallLineGhosts) scene.remove(g.root);
+  wallLineGhosts = [];
+}
+
 function clearBuildGhost() {
   if (buildGhost) {
     scene.remove(buildGhost.root);
     buildGhost = null;
   }
+  clearWallLineGhosts();
+  wallStart = null;
   buildPlacementType = null;
+}
+
+function tintGhost(ghost, valid) {
+  ghost.root.traverse((o) => {
+    if (o.isMesh && o.material?.color && o !== ghost.selRing) {
+      o.material.emissive?.setHex(valid ? 0x16a34a : 0xdc2626);
+      if (o.material.emissiveIntensity !== undefined) o.material.emissiveIntensity = 0.45;
+    }
+  });
+}
+
+function updateWallLinePreview(endPt) {
+  if (!wallStart || !endPt || !world) return;
+  const dx = endPt.x - wallStart.x;
+  const dz = endPt.z - wallStart.z;
+  const totalDist = Math.hypot(dx, dz);
+  const step = 2.15;
+  const count = totalDist < 1.2 ? 1 : Math.min(26, Math.floor(totalDist / step) + 1);
+  const rotY = totalDist < 1.2 ? 0 : Math.atan2(dx, dz) + Math.PI * 0.5;
+
+  while (wallLineGhosts.length < count) {
+    const g = createBuildingMesh('wall', world.playerFactionId);
+    g.root.traverse((o) => {
+      if (o.isMesh && o.material) {
+        o.material = o.material.clone();
+        o.material.transparent = true;
+        o.material.opacity = 0.6;
+      }
+    });
+    scene.add(g.root);
+    wallLineGhosts.push(g);
+  }
+  for (let i = 0; i < wallLineGhosts.length; i++) {
+    const g = wallLineGhosts[i];
+    if (i >= count) { g.root.visible = false; continue; }
+    const t = count === 1 ? 0 : i / (count - 1);
+    const px = wallStart.x + dx * t;
+    const pz = wallStart.z + dz * t;
+    g.root.visible = true;
+    g.root.position.set(px, world.map.getHeight(px, pz), pz);
+    g.root.rotation.y = rotY;
+    tintGhost(g, world.canPlaceBuilding('wall', 0, px, pz));
+  }
+  if (buildGhost) buildGhost.root.visible = false;
 }
 
 function setSelection(list) {
@@ -434,6 +488,18 @@ canvas.addEventListener('mousedown', (e) => {
     if (buildPlacementType) {
       const pt = raycastTerrain(e.clientX, e.clientY);
       if (pt) {
+        if (buildPlacementType === 'wall') {
+          if (!wallStart) {
+            wallStart = { x: pt.x, z: pt.z };
+            updateWallLinePreview(pt);
+          } else {
+            const builders = world.selection.filter((s) => s.alive && s.team === 0 && s.type === 'villager');
+            world.placeWallLineCommand(0, wallStart.x, wallStart.z, pt.x, pt.z, builders);
+            if (!e.shiftKey) clearBuildGhost();
+            else { wallStart = null; clearWallLineGhosts(); if (buildGhost) buildGhost.root.visible = true; }
+          }
+          return;
+        }
         const builders = world.selection.filter((s) => s.alive && s.team === 0 && s.type === 'villager');
         const placed = world.placeBuildingCommand(buildPlacementType, 0, pt.x, pt.z, builders);
         if (placed && !keys['ShiftLeft']) clearBuildGhost();
@@ -558,14 +624,23 @@ window.addEventListener('mousemove', (e) => {
   if (buildGhost && world) {
     const pt = raycastTerrain(e.clientX, e.clientY);
     if (pt) {
-      buildGhost.root.position.set(pt.x, world.map.getHeight(pt.x, pt.z), pt.z);
-      const valid = world.canPlaceBuilding(buildPlacementType, 0, pt.x, pt.z);
-      buildGhost.root.traverse((o) => {
-        if (o.isMesh && o.material?.color && o !== buildGhost.selRing) {
-          o.material.emissive?.setHex(valid ? 0x16a34a : 0xdc2626);
-          if (o.material.emissiveIntensity !== undefined) o.material.emissiveIntensity = 0.45;
+      if (buildPlacementType === 'wall' && wallStart) {
+        updateWallLinePreview(pt);
+      } else {
+        let gx = pt.x, gz = pt.z, gRot = 0, valid = world.canPlaceBuilding(buildPlacementType, 0, gx, gz);
+        if (buildPlacementType === 'gate') {
+          const onWall = world.buildings.find((w) => w.alive && w.team === 0 && w.type === 'wall' && Math.hypot(w.x - gx, w.z - gz) < 1.85);
+          if (onWall) { gx = onWall.x; gz = onWall.z; gRot = onWall.rotY || 0; valid = true; }
+          else {
+            const nearWall = world.buildings.find((w) => w.alive && w.team === 0 && w.type === 'wall' && Math.hypot(w.x - gx, w.z - gz) < 3.8);
+            if (nearWall) gRot = nearWall.rotY || 0;
+          }
         }
-      });
+        buildGhost.root.visible = true;
+        buildGhost.root.position.set(gx, world.map.getHeight(gx, gz), gz);
+        buildGhost.root.rotation.y = gRot;
+        tintGhost(buildGhost, valid);
+      }
     }
   }
 });
@@ -573,6 +648,16 @@ window.addEventListener('mousemove', (e) => {
 window.addEventListener('mouseup', (e) => {
   if (isRotating) { isRotating = false; canvas.style.cursor = ''; return; }
   if (e.button === 1) { isPanning = false; return; }
+  if (e.button === 0 && buildPlacementType === 'wall' && wallStart && world) {
+    const pt = raycastTerrain(e.clientX, e.clientY);
+    if (pt && Math.hypot(pt.x - wallStart.x, pt.z - wallStart.z) > 2.6) {
+      const builders = world.selection.filter((s) => s.alive && s.team === 0 && s.type === 'villager');
+      world.placeWallLineCommand(0, wallStart.x, wallStart.z, pt.x, pt.z, builders);
+      if (!e.shiftKey) clearBuildGhost();
+      else { wallStart = null; clearWallLineGhosts(); if (buildGhost) buildGhost.root.visible = true; }
+      return;
+    }
+  }
   if (!isDragging || e.button !== 0 || !world) return;
   isDragging = false;
   selBoxEl.classList.add('hidden');
@@ -844,6 +929,17 @@ canvas.addEventListener('touchend', (e) => {
     if (buildPlacementType) {
       const pt = raycastTerrain(st.lastX, st.lastY);
       if (pt) {
+        if (buildPlacementType === 'wall') {
+          if (!wallStart) {
+            wallStart = { x: pt.x, z: pt.z };
+            updateWallLinePreview(pt);
+          } else {
+            const builders = world.selection.filter((s) => s.alive && s.team === 0 && s.type === 'villager');
+            world.placeWallLineCommand(0, wallStart.x, wallStart.z, pt.x, pt.z, builders);
+            clearBuildGhost();
+          }
+          return;
+        }
         const builders = world.selection.filter((s) => s.alive && s.team === 0 && s.type === 'villager');
         const placed = world.placeBuildingCommand(buildPlacementType, 0, pt.x, pt.z, builders);
         if (placed) clearBuildGhost();

@@ -286,12 +286,13 @@ export class RTSWorld {
     return true;
   }
 
-  spawnBuilding(typeId, team, x, z, instant = false) {
+  spawnBuilding(typeId, team, x, z, instant = false, rotY = 0) {
     const cfg = BUILDINGS[typeId];
     const factionId = this.players[team].factionId;
     const meshObj = createBuildingMesh(typeId, factionId);
     const y = this.map.getHeight(x, z);
     meshObj.root.position.set(x, y, z);
+    meshObj.root.rotation.y = rotY;
     this.entityRoot.add(meshObj.root);
 
     const maxHp = this.getBuildingMaxHp(team, typeId);
@@ -301,6 +302,7 @@ export class RTSWorld {
       type: typeId,
       team,
       x, z, y,
+      rotY,
       radius: cfg.radius,
       size: cfg.size || 1,
       hp: instant ? maxHp : Math.max(20, Math.round(maxHp * 0.15)),
@@ -489,7 +491,7 @@ export class RTSWorld {
     this.issueMoveGroup(unitList, tx + 4, tz + 4, false, false);
   }
 
-  placeBuildingCommand(typeId, team, x, z, builderUnits = []) {
+  placeBuildingCommand(typeId, team, x, z, builderUnits = [], rotY = 0) {
     const cfg = BUILDINGS[typeId];
     if (!cfg) return null;
     if (this.players[team].age < cfg.age) {
@@ -501,12 +503,30 @@ export class RTSWorld {
       if (team === 0) this._pushAlert('Recursos insuficientes.', 'warn');
       return null;
     }
+
+    // Allow placing a Gate directly onto an existing allied wall segment (AoE style!)
+    if (typeId === 'gate') {
+      const targetWall = this.buildings.find((w) => w.alive && w.team === team && w.type === 'wall' && Math.hypot(w.x - x, w.z - z) < 1.85);
+      if (targetWall) {
+        x = targetWall.x;
+        z = targetWall.z;
+        rotY = targetWall.rotY || 0;
+        targetWall.alive = false;
+        targetWall.hp = 0;
+        this.entityRoot.remove(targetWall.mesh.root);
+        for (const [cx, cz] of targetWall.cells) this.map.setCellBlock(cx, cz, 0);
+      } else {
+        const nearWall = this.buildings.find((w) => w.alive && w.team === team && w.type === 'wall' && Math.hypot(w.x - x, w.z - z) < 3.8);
+        if (nearWall) rotY = nearWall.rotY || 0;
+      }
+    }
+
     if (!this.canPlaceBuilding(typeId, team, x, z)) {
       if (team === 0) this._pushAlert('Local bloqueado para construção.', 'warn');
       return null;
     }
     this.spendCost(team, cost);
-    const b = this.spawnBuilding(typeId, team, x, z, false);
+    const b = this.spawnBuilding(typeId, team, x, z, false, rotY);
     if (builderUnits.length > 0) {
       for (const u of builderUnits) if (u.type === 'villager') this.commandBuild(u, b);
     } else {
@@ -520,6 +540,41 @@ export class RTSWorld {
       if (typeId === 'barracks') this.tutorialFlags.builtBarracks = true;
     }
     return b;
+  }
+
+  placeWallLineCommand(team, ax, az, bx, bz, builderUnits = []) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const totalDist = Math.hypot(dx, dz);
+    const step = 2.15;
+    const count = totalDist < 1.2 ? 1 : Math.min(26, Math.floor(totalDist / step) + 1);
+    const rotY = totalDist < 1.2 ? 0 : Math.atan2(dx, dz) + Math.PI * 0.5;
+    const placed = [];
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0 : i / (count - 1);
+      const px = ax + dx * t;
+      const pz = az + dz * t;
+      if (!this.canPlaceBuilding('wall', team, px, pz)) continue;
+      const cost = this.getModifiedCost(team, BUILDINGS.wall.cost, 'building', 'wall');
+      if (!this.canAfford(team, cost)) {
+        if (team === 0 && placed.length === 0) this._pushAlert('Pedra insuficiente para muralha.', 'warn');
+        break;
+      }
+      this.spendCost(team, cost);
+      const b = this.spawnBuilding('wall', team, px, pz, false, rotY);
+      placed.push(b);
+    }
+    if (placed.length > 0) {
+      const builders = builderUnits.length > 0
+        ? builderUnits.filter((u) => u.type === 'villager')
+        : [this.units.find((u) => u.alive && u.team === team && u.type === 'villager' && u.order === 'idle')
+          || this.units.find((u) => u.alive && u.team === team && u.type === 'villager')].filter(Boolean);
+      builders.forEach((u, idx) => this.commandBuild(u, placed[idx % placed.length]));
+      if (team === 0) this.audio?.playBuildHammer();
+    } else if (team === 0) {
+      this._pushAlert('Local bloqueado ou sem pedra.', 'warn');
+    }
+    return placed;
   }
 
   queueUnit(building, unitId) {
@@ -1137,7 +1192,19 @@ export class RTSWorld {
             u.order = 'gather';
             u.targetResource = { isFarmBuilding: true, building: b, type: 'food', x: b.x, z: b.z, radius: 1.5, amount: b.foodLeft, active: true };
           } else {
-            u.order = 'idle';
+            // Auto-continue to next adjacent incomplete construction (great for wall lines!)
+            let nextSite = null;
+            let bestD = 14;
+            for (const ob of this.buildings) {
+              if (!ob.alive || ob.team !== u.team || ob.complete) continue;
+              const d = Math.hypot(ob.x - u.x, ob.z - u.z);
+              if (d < bestD) { bestD = d; nextSite = ob; }
+            }
+            if (nextSite) {
+              this.commandBuild(u, nextSite);
+            } else {
+              u.order = 'idle';
+            }
           }
         } else {
           const dist = Math.hypot(b.x - u.x, b.z - u.z);
