@@ -60,7 +60,7 @@ export const BUILDINGS = {
   },
   barracks: {
     id: 'barracks', name: 'Quartel', short: 'Quartel', icon: '⚔',
-    age: 1, category: 'mil', size: 2, radius: 2.35,
+    age: 0, category: 'mil', size: 2, radius: 2.35,
     cost: { wood: 155 }, time: 24, hp: 1150, armor: 3, vision: 15,
     trains: ['militia', 'spearman', 'man_at_arms'],
     desc: 'Treina infantaria leve e pesada (Milícia, Lanceiro, Homem-de-Armas).'

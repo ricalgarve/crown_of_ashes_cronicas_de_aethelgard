@@ -370,21 +370,25 @@ export class RTSUI {
       mtEl.classList.add('hidden');
     }
 
-    // Selection & command card (only re-render innerHTML when state signature changes so clicks never glitch)
-    const selIds = world.selection.map((s) => `${s.id}:${Math.round(s.hp)}:${s.queue?.length || 0}`).join(',');
-    const sig = `${selIds}|${this.cmdTab}|${buildPlacementType || ''}|${commandMode || ''}|${p.age}|${p.agingTo}|${world.formation}|${world.stance}|${Object.keys(p.techs).length}`;
-    if (sig !== this._lastSig) {
-      this._lastSig = sig;
+    // Selection & command card (separate signatures so HP/queue changes never swallow command clicks)
+    const selSig = world.selection.map((s) => `${s.id}:${Math.round(s.hp)}:${s.queue?.length || 0}:${s.order || ''}`).join(',');
+    if (selSig !== this._lastSelSig) {
+      this._lastSelSig = selSig;
       this._renderSelectionPanel(world);
-      this._renderCommandPanel(world, buildPlacementType, commandMode);
     } else {
-      // Update live queue bar width smoothly
       const qBar = this.root.querySelector('#active-q-prog');
       const b = world.selection[0];
       if (qBar && b?.kind === 'building' && b.queue.length > 0) {
         const pct = Math.max(0, Math.min(100, (1 - b.queue[0].timeLeft / b.queue[0].totalTime) * 100));
         qBar.style.width = `${pct}%`;
       }
+    }
+
+    const cmdIds = world.selection.map((s) => `${s.id}:${s.type || s.kind}:${s.complete ? 1 : 0}`).join(',');
+    const cmdSig = `${cmdIds}|${this.cmdTab}|${buildPlacementType || ''}|${commandMode || ''}|${p.age}|${p.agingTo}|${world.formation}|${world.stance}|${Object.keys(p.techs).length}`;
+    if (cmdSig !== this._lastCmdSig) {
+      this._lastCmdSig = cmdSig;
+      this._renderCommandPanel(world, buildPlacementType, commandMode);
     }
 
     this._drawMinimap(world, cameraRect);

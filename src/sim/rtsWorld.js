@@ -1138,7 +1138,8 @@ export class RTSWorld {
                 this.map.paintGroundSplat(b.x, b.z, b.radius + 3.2, BUILDINGS[b.type].isFarm ? 0 : 0.78, BUILDINGS[b.type].isFarm ? 0.85 : 0.4, 0);
                 this.players[b.team].stats.buildingsBuilt++;
                 if (b.team === 0) {
-                  this._pushAlert(`${BUILDINGS[b.type].name} concluído!`, 'good');
+                  const fem = ['house', 'lumber_camp', 'farm', 'archery_range', 'siege_workshop', 'blacksmith', 'tower', 'wall', 'castle'].includes(b.type);
+                  this._pushAlert(`${BUILDINGS[b.type].name} ${fem ? 'concluída' : 'concluído'}!`, 'good');
                   this.audio?.playBuildComplete();
                 }
               }
@@ -1270,6 +1271,9 @@ export class RTSWorld {
           || this.map.isExplored(br.cx - br.dirX * br.halfLen * 0.7, br.cz - br.dirZ * br.halfLen * 0.7)
           || this.map.isExplored(br.cx + br.dirX * br.halfLen * 0.7, br.cz + br.dirZ * br.halfLen * 0.7);
       }
+    }
+    for (const lm of this.map.landmarks) {
+      lm.mesh.root.visible = this.mode === 'conquest' || this.mode === 'sandbox' || this.map.isExplored(lm.x, lm.z);
     }
   }
 
