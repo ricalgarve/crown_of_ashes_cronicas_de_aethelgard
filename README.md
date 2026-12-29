@@ -134,6 +134,7 @@ O projeto é 100% estático (sem backend obrigatório):
 | Aldeão ocioso | `.` |
 | Grupos de controle | `Ctrl+1/2/3` salvar, `1/2/3` selecionar |
 | Pausar / Cancelar ação | `Espaço` / `Esc` |
+| **Mobile / Touch** | Toque: selecionar ou ordenar (mover/atacar/coletar) • Arrastar 1 dedo: mover câmera • Segurar + arrastar ou botão `⬚ Selecionar`: caixa de seleção • 2 dedos: pinça (zoom) e girar |
 
 ## Arquitetura Modular
 

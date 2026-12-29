@@ -238,6 +238,13 @@ export class RTSUI {
         <div class="tutorial-box hidden" id="hud-tutorial"></div>
         <div class="mode-tracker hidden" id="hud-mode-tracker"></div>
 
+        <div class="mobile-bar" id="mobile-bar">
+          <button class="mob-btn" id="mob-box" title="Modo Seleção em Caixa">⬚ Selecionar</button>
+          <button class="mob-btn" id="mob-idle" title="Aldeão Ocioso">👷 Ocioso</button>
+          <button class="mob-btn" id="mob-rot" title="Girar Câmera 45°">↻ Girar</button>
+          <button class="mob-btn" id="mob-clear" title="Limpar Seleção">✕ Limpar</button>
+        </div>
+
         <div class="bottom-dock">
           <div class="dock-panel minimap-panel">
             <canvas id="minimap-canvas" width="156" height="156"></canvas>
@@ -262,6 +269,25 @@ export class RTSUI {
       if (e.button === 0) this.cb.onMinimapClick(wx, wz, false);
       if (e.button === 2) this.cb.onMinimapClick(wx, wz, true);
     });
+    const handleMiniTouch = (e) => {
+      if (!e.touches?.length) return;
+      e.preventDefault();
+      const t = e.touches[0];
+      const rect = this.minimapCanvas.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (t.clientX - rect.left) / rect.width));
+      const nz = Math.max(0, Math.min(1, (t.clientY - rect.top) / rect.height));
+      this.cb.onMinimapClick(nx * MAP_SIZE - HALF_MAP, nz * MAP_SIZE - HALF_MAP, false);
+    };
+    this.minimapCanvas.addEventListener('touchstart', handleMiniTouch, { passive: false });
+    this.minimapCanvas.addEventListener('touchmove', handleMiniTouch, { passive: false });
+
+    this.root.querySelector('#mob-box')?.addEventListener('click', () => {
+      const on = this.cb.toggleMobileBox?.();
+      this.root.querySelector('#mob-box')?.classList.toggle('active', !!on);
+    });
+    this.root.querySelector('#mob-idle')?.addEventListener('click', () => this.cb.findIdleVillager());
+    this.root.querySelector('#mob-rot')?.addEventListener('click', () => this.cb.rotateCameraStep?.());
+    this.root.querySelector('#mob-clear')?.addEventListener('click', () => this.cb.clearSelection?.());
 
     this.root.querySelector('#btn-idle')?.addEventListener('click', () => this.cb.findIdleVillager());
     this.root.querySelector('#btn-reset-cam')?.addEventListener('click', () => this.cb.resetCamera());

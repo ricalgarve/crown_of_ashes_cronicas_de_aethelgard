@@ -37,6 +37,9 @@ let isRotating = false;
 let lastRotX = 0;
 let dragStart = { x: 0, y: 0 };
 let lastPan = { x: 0, y: 0 };
+let mobileBoxMode = false;
+let lastTapTime = 0;
+let lastTapUnitType = null;
 let mousePos = { x: 0, y: 0 };
 let lastClickTime = 0;
 let lastClickUnitType = null;
@@ -284,6 +287,21 @@ const ui = new RTSUI(uiRoot, {
   setStance: (s) => {
     world.stance = s;
     for (const u of world.selection) if (u.kind === 'unit' && u.team === 0) u.stance = s;
+    audio.playUI('click');
+  },
+  toggleMobileBox: () => {
+    mobileBoxMode = !mobileBoxMode;
+    audio.playUI('click');
+    return mobileBoxMode;
+  },
+  rotateCameraStep: () => {
+    rtsRenderer.targetYaw += Math.PI * 0.25;
+    audio.playUI('click');
+  },
+  clearSelection: () => {
+    setSelection([]);
+    clearBuildGhost();
+    commandMode = null;
     audio.playUI('click');
   }
 });
@@ -582,6 +600,243 @@ window.addEventListener('mouseup', (e) => {
 canvas.addEventListener('wheel', (e) => {
   rtsRenderer.targetZoom = THREE.MathUtils.clamp(rtsRenderer.targetZoom + e.deltaY * 0.035, 18, 92);
 }, { passive: true });
+
+// ---- Mobile / Touch Controls (1-finger Pan/Tap/Long-press Box, 2-finger Pinch Zoom & Rotate) ----
+function executeSmartTapOrder(clientX, clientY) {
+  const selUnits = world.selection.filter((s) => s.alive && s.kind === 'unit' && s.team === 0);
+  const selSheep = world.selection.filter((s) => s.alive && s.kind === 'sheep' && s.owner === 0);
+  const selBld = world.selection.length === 1 && world.selection[0].kind === 'building' && world.selection[0].team === 0 ? world.selection[0] : null;
+
+  const hit = pickEntityAt(clientX, clientY);
+  if (hit && hit.team === 0) {
+    if (hit.kind === 'building' && (!hit.complete || hit.hp < hit.maxHp) && selUnits.some((u) => u.type === 'villager')) {
+      for (const u of selUnits) if (u.type === 'villager') world.commandBuild(u, hit);
+      audio.playUI('command');
+      return;
+    }
+    const now = performance.now();
+    if (hit.kind === 'unit' && now - lastTapTime < 380 && lastTapUnitType === hit.type) {
+      setSelection(world.units.filter((u) => u.alive && u.team === 0 && u.type === hit.type));
+    } else {
+      setSelection([hit]);
+      lastTapUnitType = hit.type;
+    }
+    lastTapTime = now;
+    audio.playUI('click');
+    return;
+  }
+
+  if (selSheep.length && !selUnits.length) {
+    const pt = raycastTerrain(clientX, clientY);
+    if (pt) {
+      selSheep.forEach((sh, idx) => {
+        const ang = (idx / Math.max(1, selSheep.length)) * Math.PI * 2;
+        const rad = selSheep.length > 1 ? 1.3 : 0;
+        sh.targetX = pt.x + Math.cos(ang) * rad;
+        sh.targetZ = pt.z + Math.sin(ang) * rad;
+        sh.order = 'move';
+      });
+      world._spawnCommandMarker(pt.x, pt.z, 0x86efac);
+      audio.playUI('command');
+    }
+    return;
+  }
+
+  if (selUnits.length) {
+    if (hit && hit.team === 1) {
+      for (const u of selUnits) world.commandAttack(u, hit);
+      world._spawnCommandMarker(hit.x, hit.z, 0xef4444);
+      audio.playUI('command');
+      return;
+    }
+    const deer = pickDeerAt(clientX, clientY);
+    if (deer && selUnits.some((u) => u.type === 'villager')) {
+      for (const u of selUnits) if (u.type === 'villager') world.commandHunt(u, deer);
+      audio.playUI('command');
+      return;
+    }
+    const sheep = pickSheepAt(clientX, clientY);
+    if (sheep) {
+      if (sheep.owner === 0 && !selUnits.some((u) => u.type === 'villager')) {
+        setSelection([sheep]);
+        audio.playUI('click');
+        return;
+      }
+      if (selUnits.some((u) => u.type === 'villager')) {
+        for (const u of selUnits) if (u.type === 'villager') world.commandHunt(u, sheep);
+        audio.playUI('command');
+        return;
+      }
+    }
+    const res = pickResourceAt(clientX, clientY);
+    if (res && selUnits.some((u) => u.type === 'villager')) {
+      for (const u of selUnits) if (u.type === 'villager') world.commandGather(u, res);
+      world._spawnCommandMarker(res.x, res.z, 0xfacc15);
+      audio.playUI('command');
+      return;
+    }
+    const pt = raycastTerrain(clientX, clientY);
+    if (pt) {
+      world.issueMoveGroup(selUnits, pt.x, pt.z, false, false);
+      return;
+    }
+  }
+
+  const sh = pickSheepAt(clientX, clientY);
+  if (sh && sh.owner === 0) {
+    setSelection([sh]);
+    audio.playUI('click');
+    return;
+  }
+
+  if (selBld) {
+    const pt = raycastTerrain(clientX, clientY);
+    if (pt) { selBld.rallyX = pt.x; selBld.rallyZ = pt.z; world._spawnCommandMarker(pt.x, pt.z, 0xfacc15); audio.playUI('command'); }
+    return;
+  }
+  setSelection([]);
+}
+
+let touchState = null;
+let pinchState = null;
+canvas.addEventListener('touchstart', (e) => {
+  if (appMode !== 'playing' || !world) return;
+  e.preventDefault();
+  audio.init();
+  if (e.touches.length === 2) {
+    touchState = null;
+    selBoxEl.classList.add('hidden');
+    const a = e.touches[0], b = e.touches[1];
+    pinchState = {
+      dist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY),
+      ang: Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX)
+    };
+    return;
+  }
+  if (e.touches.length === 1) {
+    pinchState = null;
+    const t = e.touches[0];
+    touchState = {
+      startX: t.clientX, startY: t.clientY,
+      lastX: t.clientX, lastY: t.clientY,
+      startTime: performance.now(),
+      mode: mobileBoxMode ? 'box' : 'pending'
+    };
+    if (mobileBoxMode) {
+      selBoxEl.style.left = `${t.clientX}px`;
+      selBoxEl.style.top = `${t.clientY}px`;
+      selBoxEl.style.width = '0px';
+      selBoxEl.style.height = '0px';
+      selBoxEl.classList.remove('hidden');
+    }
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  if (appMode !== 'playing' || !world) return;
+  e.preventDefault();
+  if (e.touches.length === 2 && pinchState) {
+    const a = e.touches[0], b = e.touches[1];
+    const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+    const ang = Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX);
+    rtsRenderer.targetZoom = THREE.MathUtils.clamp(rtsRenderer.targetZoom - (dist - pinchState.dist) * 0.14, 18, 92);
+    let dAng = ang - pinchState.ang;
+    if (dAng > Math.PI) dAng -= Math.PI * 2;
+    if (dAng < -Math.PI) dAng += Math.PI * 2;
+    rtsRenderer.targetYaw -= dAng * 1.15;
+    pinchState.dist = dist;
+    pinchState.ang = ang;
+    return;
+  }
+  if (e.touches.length === 1 && touchState) {
+    const t = e.touches[0];
+    const totalMove = Math.hypot(t.clientX - touchState.startX, t.clientY - touchState.startY);
+    if (touchState.mode === 'pending' && totalMove > 10) {
+      if (performance.now() - touchState.startTime > 260) {
+        touchState.mode = 'box';
+        selBoxEl.classList.remove('hidden');
+      } else {
+        touchState.mode = 'pan';
+      }
+    }
+    if (touchState.mode === 'pan') {
+      const dx = t.clientX - touchState.lastX;
+      const dy = t.clientY - touchState.lastY;
+      const spd = rtsRenderer.zoom * 0.0022;
+      const sin = Math.sin(rtsRenderer.yaw);
+      const cos = Math.cos(rtsRenderer.yaw);
+      rtsRenderer.target.x -= (dx * cos + dy * sin) * spd;
+      rtsRenderer.target.z -= (-dx * sin + dy * cos) * spd;
+      world.tutorialFlags.movedCam = true;
+    } else if (touchState.mode === 'box') {
+      const x0 = Math.min(touchState.startX, t.clientX);
+      const y0 = Math.min(touchState.startY, t.clientY);
+      const w = Math.abs(t.clientX - touchState.startX);
+      const h = Math.abs(t.clientY - touchState.startY);
+      selBoxEl.style.left = `${x0}px`;
+      selBoxEl.style.top = `${y0}px`;
+      selBoxEl.style.width = `${w}px`;
+      selBoxEl.style.height = `${h}px`;
+    }
+    touchState.lastX = t.clientX;
+    touchState.lastY = t.clientY;
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchend', (e) => {
+  if (e.touches.length < 2) pinchState = null;
+  if (!touchState || appMode !== 'playing' || !world) return;
+  const st = touchState;
+  touchState = null;
+  selBoxEl.classList.add('hidden');
+  const dist = Math.hypot(st.lastX - st.startX, st.lastY - st.startY);
+
+  if (st.mode === 'box' && dist >= 12) {
+    const x0 = Math.min(st.startX, st.lastX);
+    const y0 = Math.min(st.startY, st.lastY);
+    const x1 = Math.max(st.startX, st.lastX);
+    const y1 = Math.max(st.startY, st.lastY);
+    const picked = [];
+    for (const u of world.units) {
+      if (!u.alive || u.team !== 0) continue;
+      const p = projectToScreen(u.x, u.y + 1.0, u.z);
+      if (p.z <= 1 && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) picked.push(u);
+    }
+    const mil = picked.filter((u) => u.type !== 'villager');
+    setSelection(mil.length > 0 ? mil : picked);
+    audio.playUI('click');
+    return;
+  }
+
+  if (dist < 12) {
+    if (buildPlacementType) {
+      const pt = raycastTerrain(st.lastX, st.lastY);
+      if (pt) {
+        const builders = world.selection.filter((s) => s.alive && s.team === 0 && s.type === 'villager');
+        const placed = world.placeBuildingCommand(buildPlacementType, 0, pt.x, pt.z, builders);
+        if (placed) clearBuildGhost();
+      }
+      return;
+    }
+    if (commandMode) {
+      const pt = raycastTerrain(st.lastX, st.lastY);
+      const units = world.selection.filter((s) => s.alive && s.kind === 'unit' && s.team === 0);
+      if (pt && units.length) {
+        world.issueMoveGroup(units, pt.x, pt.z, commandMode === 'attack_move', commandMode === 'patrol');
+        if (commandMode === 'attack_move') world.tutorialFlags.attacked = true;
+      }
+      commandMode = null;
+      return;
+    }
+    executeSmartTapOrder(st.lastX, st.lastY);
+  }
+});
+
+canvas.addEventListener('touchcancel', () => {
+  touchState = null;
+  pinchState = null;
+  selBoxEl.classList.add('hidden');
+});
 
 // Keyboard Hotkeys
 window.addEventListener('keydown', (e) => {
