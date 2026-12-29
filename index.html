@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Crown of Ashes: Crônicas de Aethelgard</title>
+  <link rel="stylesheet" href="/src/styles/main.css" />
+</head>
+<body>
+  <div id="app" data-telemetry="{}">
+    <canvas id="rts-canvas"></canvas>
+    <div id="selection-box" class="selection-box hidden"></div>
+    <div id="floating-layer" class="floating-layer"></div>
+    <div id="ui-root"></div>
+    <div id="loading-screen" class="loading-screen">
+      <div class="loading-card">
+        <div class="brand-crest" style="justify-content:center">⚜ CRÔNICAS DE AETHELGARD</div>
+        <h1 class="brand-title" style="font-size:44px;margin:8px 0">CROWN OF ASHES</h1>
+        <div class="loading-bar-bg"><div id="loading-bar-fill" class="loading-bar-fill"></div></div>
+        <div id="loading-label" class="loading-label">Carregando texturas PBR e modelos medievais... 0%</div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
