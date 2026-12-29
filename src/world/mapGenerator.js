@@ -768,6 +768,7 @@ export class RTSMap {
       const bridgeMesh = createRealisticBridgeMesh(br.halfLen * 2, br.halfW * 2);
       bridgeMesh.position.set(br.cx, 0, br.cz);
       bridgeMesh.rotation.y = Math.atan2(br.dirX, br.dirZ);
+      br.mesh = bridgeMesh;
       this.root.add(bridgeMesh);
     }
 

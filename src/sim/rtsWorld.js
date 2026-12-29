@@ -1264,6 +1264,13 @@ export class RTSWorld {
       const r = this.map.resources[i];
       if (r.active) r.mesh.visible = this.map.isExplored(r.x, r.z);
     }
+    for (const br of this.map.bridges) {
+      if (br.mesh) {
+        br.mesh.visible = this.map.isExplored(br.cx, br.cz)
+          || this.map.isExplored(br.cx - br.dirX * br.halfLen * 0.7, br.cz - br.dirZ * br.halfLen * 0.7)
+          || this.map.isExplored(br.cx + br.dirX * br.halfLen * 0.7, br.cz + br.dirZ * br.halfLen * 0.7);
+      }
+    }
   }
 
   _followPath(u, dt, speed) {
