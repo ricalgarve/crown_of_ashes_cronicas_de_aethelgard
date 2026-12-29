@@ -1019,6 +1019,16 @@ export class RTSMap {
       lm.mesh.crown.rotation.y += dt * 1.4;
       lm.mesh.crown.position.y = 4.4 + Math.sin(elapsed * 2 + i) * 0.25;
     }
+
+    // Tree shake impact feedback when villagers chop wood
+    for (let i = 0; i < this.resources.length; i++) {
+      const r = this.resources[i];
+      if (r.shake > 0 && r.active) {
+        r.mesh.rotation.z = Math.sin(elapsed * 44) * 0.045 * r.shake;
+        r.shake = Math.max(0, r.shake - dt * 3.4);
+        if (r.shake === 0) r.mesh.rotation.z = 0;
+      }
+    }
   }
 
   dispose() {
