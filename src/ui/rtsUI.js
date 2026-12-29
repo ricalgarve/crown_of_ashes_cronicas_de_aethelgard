@@ -239,10 +239,11 @@ export class RTSUI {
         <div class="mode-tracker hidden" id="hud-mode-tracker"></div>
 
         <div class="mobile-bar" id="mobile-bar">
-          <button class="mob-btn" id="mob-box" title="Modo Seleção em Caixa">⬚ Selecionar</button>
-          <button class="mob-btn" id="mob-idle" title="Aldeão Ocioso">👷 Ocioso</button>
-          <button class="mob-btn" id="mob-rot" title="Girar Câmera 45°">↻ Girar</button>
-          <button class="mob-btn" id="mob-clear" title="Limpar Seleção">✕ Limpar</button>
+          <button class="mob-btn" id="mob-box" title="Modo Seleção em Caixa">⬚ Caixa</button>
+          <button class="mob-btn" id="mob-idle" title="Aldeão Ocioso">👷</button>
+          <button class="mob-btn" id="mob-rot" title="Girar Câmera 45°">↻</button>
+          <button class="mob-btn" id="mob-clear" title="Limpar Seleção">✕</button>
+          <button class="mob-btn" id="mob-fs" title="Tela Cheia">⛶</button>
         </div>
 
         <div class="bottom-dock">
@@ -288,6 +289,7 @@ export class RTSUI {
     this.root.querySelector('#mob-idle')?.addEventListener('click', () => this.cb.findIdleVillager());
     this.root.querySelector('#mob-rot')?.addEventListener('click', () => this.cb.rotateCameraStep?.());
     this.root.querySelector('#mob-clear')?.addEventListener('click', () => this.cb.clearSelection?.());
+    this.root.querySelector('#mob-fs')?.addEventListener('click', () => this.cb.toggleFullscreen?.());
 
     this.root.querySelector('#btn-idle')?.addEventListener('click', () => this.cb.findIdleVillager());
     this.root.querySelector('#btn-reset-cam')?.addEventListener('click', () => this.cb.resetCamera());

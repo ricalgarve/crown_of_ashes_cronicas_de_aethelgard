@@ -129,6 +129,10 @@ function setSelection(list) {
 function startGame(cfg) {
   audio.init();
   audio.playUI('click');
+  // Auto-enter fullscreen on mobile/touch devices during Start Game user gesture
+  if (window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  }
   clearWorld();
   commandMode = null;
   endModalShown = false;
@@ -302,6 +306,14 @@ const ui = new RTSUI(uiRoot, {
     setSelection([]);
     clearBuildGhost();
     commandMode = null;
+    audio.playUI('click');
+  },
+  toggleFullscreen: () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
     audio.playUI('click');
   }
 });
