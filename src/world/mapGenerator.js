@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createRTSWaterMaterial, createRTSTerrainPBRMaterial, createWindFoliageMaterial } from '../engine/shaders.js';
 import { getRTSTextureSet, getFoliageTextures } from '../engine/textures.js';
-import { createDeerMesh, createSheepMesh, createLandmarkMesh } from '../render/proceduralModels.js';
+import { createDeerMesh, createSheepMesh, createLandmarkMesh, createRealisticBridgeMesh } from '../render/proceduralModels.js';
 
 export const MAP_SIZE = 180;
 export const GRID_N = 90;
@@ -137,6 +137,7 @@ export class RTSMap {
     this.sheep = [];
     this.birds = [];
     this.landmarks = [];
+    this.bridges = [];
     this.windMaterials = [];
     this.terrainMaterial = null;
     this.waterMaterial = null;
@@ -195,7 +196,7 @@ export class RTSMap {
     }
   }
 
-  getHeight(x, z) {
+  _getTerrainHeight(x, z) {
     const gx = Math.max(0, Math.min(GRID_N - 0.001, (x + HALF_MAP) / CELL_SIZE));
     const gz = Math.max(0, Math.min(GRID_N - 0.001, (z + HALF_MAP) / CELL_SIZE));
     const ix = Math.floor(gx);
@@ -208,6 +209,25 @@ export class RTSMap {
     const h01 = this.heights[(iz + 1) * stride + ix];
     const h11 = this.heights[(iz + 1) * stride + ix + 1];
     return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+  }
+
+  getHeight(x, z) {
+    const h = this._getTerrainHeight(x, z);
+    if (this.bridges?.length) {
+      for (let i = 0; i < this.bridges.length; i++) {
+        const br = this.bridges[i];
+        const dx = x - br.cx;
+        const dz = z - br.cz;
+        const along = dx * br.dirX + dz * br.dirZ;
+        const across = Math.abs(-dx * br.dirZ + dz * br.dirX);
+        if (Math.abs(along) <= br.halfLen && across <= br.halfW) {
+          const zNorm = along / br.halfLen;
+          const deckH = 0.14 + Math.cos(zNorm * Math.PI * 0.5) * 0.96;
+          return Math.max(h, deckH);
+        }
+      }
+    }
+    return h;
   }
 
   isVisible(x, z) {
@@ -355,6 +375,16 @@ export class RTSMap {
     const stride = GRID_N + 1;
     const waterLevel = -0.32;
 
+    // Precompute exact bridge crossings centered on the curved twin_rivers channel
+    if (this.mapType === 'twin_rivers') {
+      for (const p of [-26, 0, 26]) {
+        const curve = Math.sin((p + p) * 0.032 + this.seed * 0.01) * 6.5;
+        const cx = p + curve * 0.707;
+        const cz = p - curve * 0.707;
+        this.bridges.push({ cx, cz, dirX: 0.707, dirZ: -0.707, halfLen: 12.8, halfW: 2.7 });
+      }
+    }
+
     for (let iz = 0; iz <= GRID_N; iz++) {
       for (let ix = 0; ix <= GRID_N; ix++) {
         const x = ix * CELL_SIZE - HALF_MAP;
@@ -364,15 +394,9 @@ export class RTSMap {
         if (this.mapType === 'twin_rivers') {
           const riverCurve = Math.sin((x + z) * 0.032 + this.seed * 0.01) * 6.5;
           const distRiver = Math.abs((x - z) * 0.707 - riverCurve);
-          const fordA = Math.hypot(x + 26, z + 26);
-          const fordB = Math.hypot(x - 26, z - 26);
-          const fordCenter = Math.hypot(x, z);
-          const isFord = fordA < 9.5 || fordB < 9.5 || fordCenter < 7.8;
-          if (distRiver < 9.6 && !isFord) {
+          if (distRiver < 9.6) {
             const k = 1 - distRiver / 9.6;
             h = THREE.MathUtils.lerp(h, -1.65, k * k);
-          } else if (isFord && distRiver < 9.6) {
-            h = THREE.MathUtils.lerp(h, 0.08, 0.88);
           }
         } else if (this.mapType === 'crown_highlands') {
           const distC = Math.hypot(x, z);
@@ -416,7 +440,7 @@ export class RTSMap {
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
-      pos.setY(i, this.getHeight(pos.getX(i), pos.getZ(i)));
+      pos.setY(i, this._getTerrainHeight(pos.getX(i), pos.getZ(i)));
     }
     geo.computeVertexNormals();
 
@@ -430,20 +454,32 @@ export class RTSMap {
     this.terrainMesh.receiveShadow = true;
     this.root.add(this.terrainMesh);
 
-    // Paint initial medieval village cobblestone courtyards & dirt roads connecting bases to crossings!
+    // Paint initial medieval village cobblestone courtyards & dirt roads connecting bases to bridges!
     this.paintGroundSplat(this.playerStart.x, this.playerStart.z, 10.5, 0.78, 0.45, 0);
     this.paintGroundSplat(this.aiStart.x, this.aiStart.z, 10.5, 0.78, 0.45, 0);
-    this.paintRoadLine(this.playerStart.x, this.playerStart.z, 0, 0, 3.6, 0.65);
-    this.paintRoadLine(this.aiStart.x, this.aiStart.z, 0, 0, 3.6, 0.65);
-    if (this.mapType === 'twin_rivers') {
-      this.paintRoadLine(this.playerStart.x, this.playerStart.z, -26, -26, 2.8, 0.55);
-      this.paintRoadLine(this.aiStart.x, this.aiStart.z, 26, 26, 2.8, 0.55);
+    if (this.bridges.length) {
+      const cMid = this.bridges[1] || this.bridges[0];
+      const cWest = this.bridges[0];
+      const cEast = this.bridges[2] || this.bridges[0];
+      this.paintRoadLine(this.playerStart.x, this.playerStart.z, cMid.cx - cMid.dirX * 10, cMid.cz - cMid.dirZ * 10, 3.6, 0.65);
+      this.paintRoadLine(this.aiStart.x, this.aiStart.z, cMid.cx + cMid.dirX * 10, cMid.cz + cMid.dirZ * 10, 3.6, 0.65);
+      this.paintRoadLine(this.playerStart.x, this.playerStart.z, cWest.cx - cWest.dirX * 10, cWest.cz - cWest.dirZ * 10, 2.8, 0.55);
+      this.paintRoadLine(this.aiStart.x, this.aiStart.z, cEast.cx + cEast.dirX * 10, cEast.cz + cEast.dirZ * 10, 2.8, 0.55);
     }
 
-    // Mark water and steep cliffs blocked in A* grid
+    // Mark water and steep cliffs blocked in A* grid (bridges stay walkable across the river!)
     for (let cz = 0; cz < GRID_N; cz++) {
       for (let cx = 0; cx < GRID_N; cx++) {
         const w = this.cellToWorld(cx, cz);
+        let onBridge = false;
+        for (const br of this.bridges) {
+          const dx = w.x - br.cx;
+          const dz = w.z - br.cz;
+          const along = Math.abs(dx * br.dirX + dz * br.dirZ);
+          const across = Math.abs(-dx * br.dirZ + dz * br.dirX);
+          if (along <= br.halfLen + 0.8 && across <= br.halfW + 0.4) { onBridge = true; break; }
+        }
+        if (onBridge) continue;
         const h = this.getHeight(w.x, w.z);
         if (h < waterLevel - 0.1 || h > 4.2) this.blocked[cz * GRID_N + cx] = 1;
       }
@@ -469,7 +505,7 @@ export class RTSMap {
     const wPos = waterGeo.attributes.position;
     const depths = new Float32Array(wPos.count);
     for (let i = 0; i < wPos.count; i++) {
-      depths[i] = waterLevel - this.getHeight(wPos.getX(i), wPos.getZ(i));
+      depths[i] = waterLevel - this._getTerrainHeight(wPos.getX(i), wPos.getZ(i));
     }
     waterGeo.setAttribute('aWaterDepth', new THREE.BufferAttribute(depths, 1));
     const waterMesh = new THREE.Mesh(waterGeo, this.waterMaterial);
@@ -583,6 +619,13 @@ export class RTSMap {
       if (this.blocked[cz * GRID_N + cx] !== 0) return false;
       if (Math.hypot(x - this.playerStart.x, z - this.playerStart.z) < 9.5 + minClear) return false;
       if (Math.hypot(x - this.aiStart.x, z - this.aiStart.z) < 9.5 + minClear) return false;
+      for (const br of this.bridges) {
+        const dx = x - br.cx;
+        const dz = z - br.cz;
+        const along = Math.abs(dx * br.dirX + dz * br.dirZ);
+        const across = Math.abs(-dx * br.dirZ + dz * br.dirX);
+        if (along <= br.halfLen + 3.2 && across <= br.halfW + 3.2) return false;
+      }
       for (const r of this.resources) if (Math.hypot(r.x - x, r.z - z) < 2.0 + minClear) return false;
       return true;
     };
@@ -710,8 +753,8 @@ export class RTSMap {
       spawnCluster('stone', base.x + sign * 14, base.z + sign * 14, 4, 3.6, 460);
     }
 
-    // Rich contested expansion deposits
-    for (const [gx, gz] of [[0, 0], [-36, -18], [36, 18], [-12, -52], [12, 52], [-66, 20], [66, -20]]) spawnCluster('gold', gx, gz, 3, 3.5, 680);
+    // Rich contested expansion deposits (clear of river bridges)
+    for (const [gx, gz] of [[-16, 16], [16, -16], [-36, -18], [36, 18], [-12, -52], [12, 52], [-66, 20], [66, -20]]) spawnCluster('gold', gx, gz, 3, 3.5, 680);
     for (const [sx, sz] of [[-48, -32], [48, 32], [0, -34], [0, 34]]) spawnCluster('stone', sx, sz, 3, 3.2, 560);
 
     // Dense scenic forests
@@ -720,15 +763,12 @@ export class RTSMap {
       [-70, -56], [70, 56], [-4, 62], [4, -62], [-34, -56], [34, 56]
     ]) spawnCluster('wood', fx, fz, 12, 10.5, 170);
 
-    // Real 3D KayKit medieval bridges across the 3 shallow fords on twin_rivers
-    if (this.mapType === 'twin_rivers' && this.assets.kkNeutral?.building_bridge_A) {
-      for (const [fx, fz] of [[0, 0], [-26, -26], [26, 26]]) {
-        const br = this.assets.kkNeutral.building_bridge_A.clone();
-        br.scale.set(5.4, 3.6, 5.2);
-        br.rotation.y = Math.PI * 0.25;
-        br.position.set(fx, this.getHeight(fx, fz) - 0.12, fz);
-        this.root.add(br);
-      }
+    // Realistic stone-arch medieval bridges spanning cleanly across the river channel
+    for (const br of this.bridges) {
+      const bridgeMesh = createRealisticBridgeMesh(br.halfLen * 2, br.halfW * 2);
+      bridgeMesh.position.set(br.cx, 0, br.cz);
+      bridgeMesh.rotation.y = Math.atan2(br.dirX, br.dirZ);
+      this.root.add(bridgeMesh);
     }
 
     // Scenic river waterlilies & aquatic plants along shallow riverbanks
@@ -857,8 +897,9 @@ export class RTSMap {
       }
     }
 
-    // 3 Strategic Landmarks for Conquest Mode
-    for (const [i, [lx, lz]] of [[0, 0], [-36, -36], [36, 36]].entries()) {
+    // 3 Strategic Landmarks for Conquest Mode (clear of river bridges)
+    const lmCoords = this.mapType === 'twin_rivers' ? [[-18, 12], [-38, -14], [38, 14]] : [[0, 0], [-36, -36], [36, 36]];
+    for (const [i, [lx, lz]] of lmCoords.entries()) {
       const m = createLandmarkMesh();
       m.root.position.set(lx, this.getHeight(lx, lz), lz);
       this.root.add(m.root);

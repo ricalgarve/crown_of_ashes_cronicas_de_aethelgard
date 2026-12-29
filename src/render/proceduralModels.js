@@ -863,3 +863,98 @@ export function createLandmarkMesh() {
   g.add(ring);
   return { root: g, crown, ring, ringMat };
 }
+
+export function createRealisticBridgeMesh(length = 22.4, width = 5.4) {
+  const g = new THREE.Group();
+  const stoneTex = _assets?.tex?.rockDiff || null;
+  const stoneNor = _assets?.tex?.rockNor || null;
+  const cobbleTex = _assets?.tex?.cobbleDiff || null;
+  const cobbleNor = _assets?.tex?.cobbleNor || null;
+  const barkTex = _assets?.tex?.barkDiff || null;
+  const barkNor = _assets?.tex?.barkNor || null;
+
+  const stoneMat = cachedMat('bridge_stone', () => new THREE.MeshStandardMaterial({
+    map: stoneTex, normalMap: stoneNor, color: 0xa7a59e, roughness: 0.88
+  }));
+  const deckMat = cachedMat('bridge_deck', () => new THREE.MeshStandardMaterial({
+    map: cobbleTex, normalMap: cobbleNor, color: 0xbcb3a4, roughness: 0.82
+  }));
+  const timberMat = cachedMat('bridge_timber', () => new THREE.MeshStandardMaterial({
+    map: barkTex, normalMap: barkNor, color: 0x7a593d, roughness: 0.86
+  }));
+  const ironMat = cachedMat('bridge_iron', () => new THREE.MeshStandardMaterial({
+    color: 0x333840, metalness: 0.8, roughness: 0.35
+  }));
+
+  const deckY = (zNorm) => 0.14 + Math.cos(zNorm * Math.PI * 0.5) * 0.96;
+
+  // Segmented arched roadway deck (12 segments along Z from -length/2 to +length/2)
+  const segs = 12;
+  const segLen = length / segs;
+  for (let i = 0; i < segs; i++) {
+    const z0 = -length * 0.5 + i * segLen;
+    const z1 = z0 + segLen;
+    const zm = (z0 + z1) * 0.5;
+    const y0 = deckY(z0 / (length * 0.5));
+    const y1 = deckY(z1 / (length * 0.5));
+    const ym = (y0 + y1) * 0.5;
+    const pitch = -Math.atan2(y1 - y0, segLen);
+
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(width, 0.38, segLen + 0.12), deckMat);
+    slab.position.set(0, ym - 0.18, zm);
+    slab.rotation.x = pitch;
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    g.add(slab);
+
+    // Side stone parapets / curbs along both edges of the bridge
+    for (const sx of [-width * 0.5 + 0.24, width * 0.5 - 0.24]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, segLen + 0.08), stoneMat);
+      curb.position.set(sx, ym + 0.22, zm);
+      curb.rotation.x = pitch;
+      curb.castShadow = true;
+      curb.receiveShadow = true;
+      g.add(curb);
+    }
+  }
+
+  // Heavy stone piers submerged deep into the riverbed + abutments on both banks
+  for (const pz of [-length * 0.44, -length * 0.16, length * 0.16, length * 0.44]) {
+    const yTop = deckY(pz / (length * 0.5));
+    const hPier = yTop + 2.3;
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(width + 0.7, hPier, 1.55), stoneMat);
+    pier.position.set(0, yTop - hPier * 0.5 - 0.05, pz);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    g.add(pier);
+
+    // Cutwater nose on upstream/downstream sides
+    for (const sx of [-width * 0.5 - 0.35, width * 0.5 + 0.35]) {
+      const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.75, hPier, 5), stoneMat);
+      nose.position.set(sx, yTop - hPier * 0.5 - 0.05, pz);
+      nose.castShadow = true;
+      g.add(nose);
+    }
+  }
+
+  // Timber & stone entrance bollards with iron lanterns at all 4 bridge corners
+  for (const bz of [-length * 0.46, length * 0.46]) {
+    const yBase = deckY(bz / (length * 0.5));
+    for (const sx of [-width * 0.5 + 0.25, width * 0.5 - 0.25]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.25, 0.52), stoneMat);
+      post.position.set(sx, yBase + 0.58, bz);
+      post.castShadow = true;
+      g.add(post);
+
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.38, 6), timberMat);
+      cap.position.set(sx, yBase + 1.35, bz);
+      g.add(cap);
+
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 0.22), ironMat);
+      lamp.position.set(sx, yBase + 1.62, bz);
+      g.add(lamp);
+    }
+  }
+
+  return g;
+}
