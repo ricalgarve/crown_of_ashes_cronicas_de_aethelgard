@@ -25,6 +25,15 @@ export class RTSAudio {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     this.ctx = new Ctx();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    // Unlock iOS Safari WebAudio on first user gesture with silent 1-sample buffer
+    try {
+      const unlockBuf = this.ctx.createBuffer(1, 1, 22050);
+      const src = this.ctx.createBufferSource();
+      src.buffer = unlockBuf;
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch {}
     this.master = this.ctx.createGain();
     this.master.gain.value = this.muted ? 0 : this.masterVol;
     this.master.connect(this.ctx.destination);

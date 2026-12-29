@@ -128,12 +128,21 @@ function setSelection(list) {
   }
 }
 
+function requestAnyFullscreen() {
+  const el = document.documentElement;
+  const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (fn) {
+    try { return Promise.resolve(fn.call(el)).catch(() => false); } catch { return Promise.resolve(false); }
+  }
+  return Promise.resolve(false);
+}
+
 function startGame(cfg) {
   audio.init();
   audio.playUI('click');
-  // Auto-enter fullscreen on mobile/touch devices during Start Game user gesture
+  // Auto-enter fullscreen on supported mobile/touch browsers during Start Game user gesture
   if (window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 900) {
-    document.documentElement.requestFullscreen?.().catch(() => {});
+    requestAnyFullscreen();
   }
   clearWorld();
   commandMode = null;
@@ -311,10 +320,18 @@ const ui = new RTSUI(uiRoot, {
     audio.playUI('click');
   },
   toggleFullscreen: () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+    const el = document.documentElement;
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (el.requestFullscreen || el.webkitRequestFullscreen) {
+      if (!fsEl) requestAnyFullscreen();
+      else (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch?.(() => {});
+    } else if (world) {
+      // iPhone Safari does not expose Fullscreen API: toggle Zen mode (hide top bar) & show PWA tip once
+      const hud = document.querySelector('.hud-root');
+      const zen = hud?.classList.toggle('ios-zen');
+      if (zen && !window.navigator.standalone) {
+        world._pushAlert('iPhone: toque em Compartilhar → Adicionar à Tela de Início para tela cheia total.', 'info');
+      }
     }
     audio.playUI('click');
   }
@@ -889,6 +906,11 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('resize', () => rtsRenderer.resize());
+window.visualViewport?.addEventListener('resize', () => rtsRenderer.resize());
+// Prevent iOS Safari native pinch-zoom / page gesture interference
+for (const evt of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(evt, (e) => { if (appMode === 'playing') e.preventDefault(); }, { passive: false });
+}
 
 // Expose rich automated test telemetry on window & DOM
 window.__RTS_GAME__ = {
