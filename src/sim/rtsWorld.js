@@ -396,6 +396,9 @@ export class RTSWorld {
       animTime: Math.random() * 6,
       attackAnim: 0,
       gatherAnim: 0,
+      gatherCd: 0,
+      knockX: 0,
+      knockZ: 0,
       carryType: null,
       carryAmount: 0,
       repathCd: 0,
@@ -966,9 +969,17 @@ export class RTSWorld {
       const stats = this.getUnitStats(u.team, u.type);
 
       if (u.attackCd > 0) u.attackCd -= dt;
+      if (u.gatherCd > 0) u.gatherCd -= dt;
       if (u.repathCd > 0) u.repathCd -= dt;
-      if (u.attackAnim > 0) u.attackAnim = Math.max(0, u.attackAnim - dt * 3.5);
-      if (u.gatherAnim > 0) u.gatherAnim = Math.max(0, u.gatherAnim - dt);
+      if (u.attackAnim > 0) u.attackAnim = Math.max(0, u.attackAnim - dt * 1.45);
+      if (u.gatherAnim > 0) u.gatherAnim = Math.max(0, u.gatherAnim - dt * 1.55);
+      if (u.knockX || u.knockZ) {
+        u.x = THREE.MathUtils.clamp(u.x + u.knockX * dt, -85, 85);
+        u.z = THREE.MathUtils.clamp(u.z + u.knockZ * dt, -85, 85);
+        const damp = Math.max(0, 1 - dt * 11);
+        u.knockX *= damp;
+        u.knockZ *= damp;
+      }
 
       // Unique regeneration (e.g., Nordheim Berserker)
       if (cfg.regen && u.hp < u.maxHp && this.gameTime - u.lastDamageTime > 4.0) {
@@ -1013,14 +1024,14 @@ export class RTSWorld {
           }
         } else {
           const dist = Math.hypot(resTarget.x - u.x, resTarget.z - u.z);
-          if (dist > (resTarget.radius || 1.0) + 1.35) {
+          if (dist > (resTarget.radius || 0.9) + 0.78) {
             const mv = this._followPath(u, dt, stats.speed);
             moveDirX = mv.x; moveDirZ = mv.z; moving = mv.moving;
           } else if (u.targetDeer?.alive && u.targetDeer.hp > 0) {
             // Hunt deer first
             u.yaw = Math.atan2(u.targetDeer.x - u.x, u.targetDeer.z - u.z);
             if (u.attackCd <= 0) {
-              u.attackCd = 1.0; u.attackAnim = 1.0;
+              u.attackCd = 1.0; u.attackAnim = 0.75;
               u.targetDeer.hp -= 10;
               if (u.targetDeer.hp <= 0) {
                 u.targetDeer.alive = false;
@@ -1030,13 +1041,25 @@ export class RTSWorld {
               }
             }
           } else {
-            // Gather resource
+            // Gather resource with rhythmic tool strikes, woodchips/sparks, tree shake & SFX
             u.yaw = Math.atan2(resTarget.x - u.x, resTarget.z - u.z);
-            u.gatherAnim = 0.25;
+            const rType = resTarget.type;
+            if (u.gatherCd <= 0) {
+              u.gatherCd = 0.88;
+              u.gatherAnim = 0.72;
+              if (u.team === 0) this.audio?.playGather(rType);
+              if (rType === 'wood') {
+                this._spawnParticles(resTarget.x, resTarget.y + 1.35, resTarget.z, 0xc89b62, 4);
+                resTarget.shake = 1.0;
+              } else if (rType === 'gold') {
+                this._spawnParticles(resTarget.x, resTarget.y + 0.65, resTarget.z, 0xfacc15, 4);
+              } else if (rType === 'stone') {
+                this._spawnParticles(resTarget.x, resTarget.y + 0.65, resTarget.z, 0xcbd5e1, 4);
+              }
+            }
             const p = this.players[u.team];
             const fac = FACTIONS[p.factionId];
             let rate = 3.2;
-            const rType = resTarget.type;
             if (rType === 'wood') rate *= (fac.mods.woodGatherMult || 1) * (p.techs.steel_axe ? 1.22 : 1);
             if (rType === 'food') rate *= (p.techs.heavy_plow ? 1.22 : 1);
             if (rType === 'gold') rate *= (fac.mods.goldGatherMult || 1) * (p.techs.deep_mining ? 1.25 : 1);
@@ -1166,6 +1189,12 @@ export class RTSWorld {
               this._fireProjectile(cfg.projectile, u.team, u.x, u.y + (cfg.role === 'siege' ? 2.2 : 1.35), u.z, tgt, dmg, cfg.aoe || 0);
             } else {
               this._applyDamage(u.team, u.type, tgt, dmg, false, false);
+              this._spawnParticles((u.x + tgt.x) * 0.5, u.y + 1.15, (u.z + tgt.z) * 0.5, 0xfef08a, 5);
+              if (tgt.kind === 'unit') {
+                const kd = Math.max(0.25, Math.hypot(tgt.x - u.x, tgt.z - u.z));
+                tgt.knockX = ((tgt.x - u.x) / kd) * 3.8;
+                tgt.knockZ = ((tgt.z - u.z) / kd) * 3.8;
+              }
               if (u.team === 0 || tgt.team === 0) this.audio?.playSwordClash();
             }
           }
@@ -1311,10 +1340,20 @@ export class RTSWorld {
     }
 
     if (m.mixer) {
-      if (u.attackAnim > 0) m.setAnim('attack', 1.4);
-      else if (u.gatherAnim > 0) m.setAnim('gather', 1.25);
+      if (u.attackAnim > 0) m.setAnim('attack', 1.55);
+      else if (u.gatherAnim > 0) m.setAnim('gather', 1.45);
       else if (moving) m.setAnim('walk', Math.max(0.85, spd * 0.28));
       else m.setAnim('idle', 1.0);
+      // Physical lunge & body weight during melee strikes and axe swings
+      const strike = Math.max(u.attackAnim, u.gatherAnim);
+      if (strike > 0 && !m.isCavalry) {
+        const pulse = Math.sin(Math.min(1, strike) * Math.PI);
+        m.rig.position.z = pulse * 0.22;
+        m.rig.rotation.x = pulse * 0.14;
+      } else if (!m.isCavalry) {
+        m.rig.position.z *= Math.max(0, 1 - dt * 12);
+        m.rig.rotation.x *= Math.max(0, 1 - dt * 12);
+      }
       if (m.horseRig) {
         const hr = m.horseRig;
         if (moving) {
