@@ -125,7 +125,7 @@ O projeto é 100% estático (sem backend obrigatório):
 
 | Ação | Tecla / Mouse |
 | --- | --- |
-| Mover câmera | `W A S D` / Setas / Botão do meio / Clique esq. no minimapa |
+| Mover câmera | `W A S D` / Setas / Bordas da tela / Botão do meio / Minimapa |
 | Rotacionar / Zoom | `Q` / `E` / `Shift + Arrastar` / Scroll do mouse |
 | Selecionar / Grupo | Clique esq. / Arrasto / Duplo clique (mesmo tipo) |
 | Ordenar (mover / coletar / pastorear / atacar) | Clique direito |

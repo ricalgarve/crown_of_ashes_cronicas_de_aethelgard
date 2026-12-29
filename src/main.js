@@ -41,6 +41,8 @@ let mobileBoxMode = false;
 let lastTapTime = 0;
 let lastTapUnitType = null;
 let mousePos = { x: 0, y: 0 };
+let mouseActive = false;
+document.documentElement.addEventListener('mouseleave', () => { mouseActive = false; });
 let lastClickTime = 0;
 let lastClickUnitType = null;
 const raycaster = new THREE.Raycaster();
@@ -508,6 +510,7 @@ canvas.addEventListener('mousedown', (e) => {
 window.addEventListener('mousemove', (e) => {
   mousePos.x = e.clientX;
   mousePos.y = e.clientY;
+  mouseActive = true;
   if (isRotating) {
     rtsRenderer.targetYaw -= (e.clientX - lastRotX) * 0.0065;
     lastRotX = e.clientX;
@@ -973,6 +976,16 @@ function animate() {
     if (keys['KeyA'] && !world.selection.some((s) => s.kind === 'unit')) moveX -= 1;
     if (keys['ArrowLeft']) moveX -= 1;
     if (keys['KeyD'] || keys['ArrowRight']) moveX += 1;
+    // Edge-of-screen camera panning (classic RTS edge scroll)
+    if (mouseActive && !isDragging && !isPanning && !isRotating && !window.matchMedia('(pointer: coarse)').matches) {
+      const edge = 20;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (mousePos.x <= edge) moveX -= Math.max(0.35, 1 - mousePos.x / edge);
+      else if (mousePos.x >= vw - edge) moveX += Math.max(0.35, 1 - (vw - mousePos.x) / edge);
+      if (mousePos.y <= edge) moveZ -= Math.max(0.35, 1 - mousePos.y / edge);
+      else if (mousePos.y >= vh - edge) moveZ += Math.max(0.35, 1 - (vh - mousePos.y) / edge);
+    }
     if (keys['KeyQ']) rtsRenderer.targetYaw -= dt * 1.4;
     if (keys['KeyE']) rtsRenderer.targetYaw += dt * 1.4;
     if (moveX !== 0 || moveZ !== 0) {
